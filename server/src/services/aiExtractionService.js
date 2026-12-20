@@ -199,6 +199,83 @@ async function extractInvoiceData(rawText) {
     throw new AppError('Document contains no readable text for AI extraction.', 422);
   }
 
+  if (env.aiProvider === 'gemini' && env.geminiApiKey) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${env.geminiModel}:generateContent?key=${env.geminiApiKey}`;
+    const payload = JSON.stringify({
+      contents: [
+        {
+          parts: [
+            {
+              text: `${EXTRACTION_SYSTEM_PROMPT}\n\nExtract invoice data from this text:\n\n${rawText}`,
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0,
+        responseMimeType: 'application/json',
+      },
+    });
+
+    let response;
+    let lastErr;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          signal: AbortSignal.timeout(15000),
+        });
+        if (response.ok || (response.status !== 503 && response.status !== 429) || attempt === 2) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 2) break;
+      }
+    }
+
+    if (!response || !response.ok) {
+      if (env.enableDevExtractionFixture && env.nodeEnv !== 'production') {
+        const fixtureData = parseDevFixtureFromText(rawText);
+        const validated = aiExtractionResponseSchema.safeParse(fixtureData);
+        if (validated.success) {
+          return { extracted: validated.data, source: 'DEV_FIXTURE' };
+        }
+      }
+      if (lastErr) {
+        throw new AppError(`Gemini API timeout/error: ${lastErr.message}`, 504);
+      }
+      const errText = await response.text();
+      throw new AppError(`Gemini API error (${response.status}): ${errText}`, 502);
+    }
+
+    const data = await response.json();
+    const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!content) {
+      throw new AppError('Gemini API returned an empty response.', 502);
+    }
+
+    let parsedJson;
+    try {
+      parsedJson = JSON.parse(content);
+    } catch {
+      throw new AppError('Gemini API returned invalid JSON.', 502);
+    }
+
+    const validated = aiExtractionResponseSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      throw new AppError('Gemini response failed schema validation.', 502, validated.error.issues);
+    }
+
+    return {
+      extracted: validated.data,
+      source: 'GEMINI',
+    };
+  }
+
   if (env.aiProvider === 'openai' && env.openaiApiKey) {
     const client = new OpenAI({ apiKey: env.openaiApiKey });
     const completion = await client.chat.completions.create({

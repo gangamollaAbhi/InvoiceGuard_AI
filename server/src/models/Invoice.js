@@ -75,7 +75,7 @@ const invoiceSchema = new mongoose.Schema(
     },
     extractionSource: {
       type: String,
-      enum: ['OPENAI', 'DEV_FIXTURE', 'NONE'],
+      enum: ['OPENAI', 'GEMINI', 'DEV_FIXTURE', 'NONE'],
       default: 'NONE',
     },
     extractionError: { type: String, default: null },

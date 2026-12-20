@@ -1,4 +1,5 @@
 process.env.NODE_ENV = 'test';
+process.env.AI_PROVIDER = 'dev_fixture';
 process.env.ENABLE_DEV_EXTRACTION_FIXTURE = 'true';
 
 const path = require('path');
